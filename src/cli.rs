@@ -214,6 +214,9 @@ async fn run_install(cli: Cli, args: InstallArgs) -> anyhow::Result<()> {
         return Err(e);
     }
 
+    #[cfg(target_os = "macos")]
+    deploy::platform::sync_install_terminal_foreground();
+
     let config = Config::new(cli.server.clone())?;
     let token_store = TokenStore::new(config.credentials_path.clone());
 

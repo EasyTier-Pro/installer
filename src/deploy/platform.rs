@@ -132,6 +132,20 @@ pub(crate) fn relaunch_elevated_for_install() -> anyhow::Result<std::process::Ex
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn sync_install_terminal_foreground() {
+    use std::os::fd::AsRawFd;
+
+    let fd = std::io::stderr().as_raw_fd();
+    let foreground = unsafe { libc::tcgetpgrp(fd) };
+    if foreground > 0 && foreground != unsafe { libc::getpgrp() } {
+        // sudo 可能在 PTY 的后台进程组启动命令。让 tcdrain 先触发
+        // SIGTTOU，sudo 切回前台后，首次交互的 tcsetattr 就不会被打断。
+        // Darwin 会向被中断的 tcdrain 返回 EINTR，无需再次排空输出。
+        let _ = unsafe { libc::tcdrain(fd) };
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn open_controlling_terminal() -> Option<std::fs::File> {
     use std::mem::{MaybeUninit, size_of};
     use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
