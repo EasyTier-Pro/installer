@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::process::Stdio;
 
 pub(crate) struct Platform {
     pub(crate) os: &'static str,
@@ -97,37 +98,99 @@ pub(crate) fn is_elevated() -> bool {
     }
 }
 
-/// 尝试以提升后的权限重新运行当前程序。
+/// 尝试以提升后的权限重新运行交互式安装。
 /// Unix 下用 sudo -E；Windows 下通过 UAC (ShellExecuteExW + runas) 自动提权。
-pub(crate) fn relaunch_elevated() -> anyhow::Result<std::process::ExitStatus> {
-    relaunch_elevated_with_args(&[])
+pub(crate) fn relaunch_elevated_for_install() -> anyhow::Result<std::process::ExitStatus> {
+    let args = std::env::args().skip(1).collect();
+    let stdin = Stdio::inherit();
+    #[cfg(target_os = "macos")]
+    let stdin = {
+        use std::io::IsTerminal;
+
+        if !std::io::stdin().is_terminal()
+            && std::io::stderr().is_terminal()
+            && let Some(tty) = open_controlling_terminal().or_else(|| {
+                // 跨用户会话可能无法打开实际设备。按 isatty 判断的 sudo 仍可使用此入口。
+                std::fs::File::open("/dev/tty").ok()
+            })
+        {
+            // sudo 可能把管道中的命令放到 PTY 的后台进程组。
+            // 在 macOS 上，切回前台后首次 tcsetattr 仍会返回 EINTR。
+            Stdio::from(tty)
+        } else {
+            stdin
+        }
+    };
+    relaunch_elevated_with_final_args(args, false, stdin)
 }
 
-pub(crate) fn relaunch_elevated_with_args(
-    extra_args: &[&str],
-) -> anyhow::Result<std::process::ExitStatus> {
-    let mut args = std::env::args().skip(1).collect::<Vec<String>>();
-    args.extend(extra_args.iter().map(|s| s.to_string()));
-    relaunch_elevated_with_final_args(args, false)
+#[cfg(target_os = "macos")]
+fn open_controlling_terminal() -> Option<std::fs::File> {
+    use std::mem::{MaybeUninit, size_of};
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
+
+    // sudo 的部分版本比较设备号，/dev/tty 的设备号与实际控制终端不同。
+    let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let bytes_read = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if bytes_read != size {
+        return None;
+    }
+    let device = unsafe { info.assume_init() }.e_tdev;
+    // 内核用 NODEV（-1）表示进程没有控制终端。
+    if device == u32::MAX {
+        return None;
+    }
+
+    let terminal = std::fs::read_dir("/dev")
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry.metadata().is_ok_and(|meta| {
+                meta.file_type().is_char_device() && meta.rdev() == u64::from(device)
+            })
+        })?;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(terminal.path())
+        .ok()
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn relaunch_elevated_with_replaced_args(
     args: &[&str],
 ) -> anyhow::Result<std::process::ExitStatus> {
-    relaunch_elevated_with_final_args(args.iter().map(|s| s.to_string()).collect(), false)
+    relaunch_elevated_with_final_args(
+        args.iter().map(|s| s.to_string()).collect(),
+        false,
+        Stdio::inherit(),
+    )
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn relaunch_elevated_with_replaced_args_hidden(
     args: &[&str],
 ) -> anyhow::Result<std::process::ExitStatus> {
-    relaunch_elevated_with_final_args(args.iter().map(|s| s.to_string()).collect(), true)
+    relaunch_elevated_with_final_args(
+        args.iter().map(|s| s.to_string()).collect(),
+        true,
+        Stdio::inherit(),
+    )
 }
 
 fn relaunch_elevated_with_final_args(
     args: Vec<String>,
     hidden: bool,
+    stdin: Stdio,
 ) -> anyhow::Result<std::process::ExitStatus> {
     #[cfg(unix)]
     {
@@ -136,9 +199,9 @@ fn relaunch_elevated_with_final_args(
 
         let mut cmd = std::process::Command::new("sudo");
         cmd.arg("-E").arg(&exe).args(&args);
-        cmd.stdin(std::process::Stdio::inherit())
-            .stdout(std::process::Stdio::inherit())
-            .stderr(std::process::Stdio::inherit());
+        cmd.stdin(stdin)
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
 
         let status = cmd.status().map_err(|e| {
             anyhow::anyhow!("无法调用 sudo ({})，请手动使用 sudo 重新运行本程序", e)
@@ -151,6 +214,7 @@ fn relaunch_elevated_with_final_args(
         use std::os::windows::ffi::OsStrExt;
         use std::os::windows::process::ExitStatusExt;
 
+        let _ = stdin;
         let mut args = args;
         let exe = std::env::current_exe()?;
         crate::style::debug(&format!("Windows 提权开始: exe={}", exe.display()));

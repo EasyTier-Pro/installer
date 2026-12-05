@@ -208,7 +208,7 @@ async fn run_install(cli: Cli, args: InstallArgs) -> anyhow::Result<()> {
     if let Err(e) = deploy::check_install_dir_writable(&install_dir) {
         if !deploy::platform::is_elevated() {
             crate::style::warning("需要管理员权限，正在尝试自动提权...");
-            let status = deploy::platform::relaunch_elevated()?;
+            let status = deploy::platform::relaunch_elevated_for_install()?;
             std::process::exit(status.code().unwrap_or(1));
         }
         return Err(e);
