@@ -90,15 +90,20 @@ download_cmd() {
     fi
 }
 
+latest_release_tag() {
+    download_cmd "$RELEASE_API_BASE/$REPO/releases/latest" /dev/stdout |
+        grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | cut -d'"' -f4
+}
+
 # 获取最新版本
 echo "正在查询最新版本..."
-LATEST=$(download_cmd "$RELEASE_API_BASE/$REPO/releases/latest" /dev/stdout | grep -o '"tag_name":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+LATEST=$(latest_release_tag)
 if [ -z "$LATEST" ]; then
     echo "gitee 获取失败，尝试 github..."
     RELEASE_API_BASE="https://api.github.com/repos"
     RELEASE_DOWNLOAD_BASE="https://github.com"
     REPO="$GITHUB_REPO"
-    LATEST=$(download_cmd "$RELEASE_API_BASE/$REPO/releases/latest" /dev/stdout | grep -o '"tag_name":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+    LATEST=$(latest_release_tag)
     if [ -z "$LATEST" ]; then
         echo "错误：无法获取最新版本信息"
         exit 1
