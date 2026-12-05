@@ -1,3 +1,7 @@
+[target.riscv64gc-unknown-linux-musl]
+# Keep the musl getrandom symbol when zigbuild links the static PIE.
+rustflags = ["-C", "link-arg=-Wl,-u,getrandom"]
+
 [target.mips-unknown-linux-musl]
 linker = "mips-unknown-linux-muslsf-gcc"
 rustflags = [

@@ -20,20 +20,41 @@ detect_os() {
     esac
 }
 
+# 读取当前 shell 的 ELF 字节，uname -m 无法区分同一 CPU 的用户态 ABI。
+shell_elf_byte() {
+    local exe=${BASH:-/proc/$$/exe} value
+    value=$(od -An -tu1 -j "$1" -N 1 "$exe" 2>/dev/null) ||
+        value=$(hexdump -s "$1" -n 1 -e '1/1 "%u"' "$exe" 2>/dev/null) || return 1
+    [ -n "$value" ] || return 1
+    printf '%d\n' "$value"
+}
+
+arm_uses_soft_float() {
+    local flags
+    # 32 位小端 ARM ELF 的 e_flags 第二字节。0x02 是 soft-float，0x04 是 hard-float。
+    flags=$(shell_elf_byte 37) || return 1
+    [ "$((flags & 6))" -eq 2 ]
+}
+
 # 检测架构
 detect_arch() {
     local arch
     arch=$(uname -m)
     case "$arch" in
         x86_64|amd64)       echo "x86_64";;
-        aarch64|arm64)      echo "aarch64";;
-        armv7l)             echo "armv7hf";;
-        armv6l)             echo "armhf";;
+        aarch64|arm64)
+            if [ "$OS" = "windows" ]; then echo "arm64"; else echo "aarch64"; fi;;
+        armv7|armv7l)
+            if arm_uses_soft_float; then echo "armv7"; else echo "armv7hf"; fi;;
+        armv6l)
+            if arm_uses_soft_float; then echo "arm"; else echo "armhf"; fi;;
         armv5tel|armel|arm) echo "arm";;
         i686|i386)          echo "i686";;
         riscv64)            echo "riscv64";;
         loongarch64)        echo "loongarch64";;
-        mips)               echo "mips";;
+        mips)
+            # EI_DATA = 1 表示小端，部分内核在小端机器也会返回 mips。
+            if [ "$(shell_elf_byte 5 || true)" = "1" ]; then echo "mipsel"; else echo "mips"; fi;;
         mipsel)             echo "mipsel";;
         *)                  echo "unknown";;
     esac

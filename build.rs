@@ -1,4 +1,9 @@
 fn main() {
+    println!(
+        "cargo:rustc-env=INSTALLER_TARGET={}",
+        std::env::var("TARGET").expect("Cargo target is required")
+    );
+
     let is_release = std::env::var("PROFILE").as_deref() == Ok("release");
     let is_windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");

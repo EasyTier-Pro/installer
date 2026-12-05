@@ -18,16 +18,23 @@ pub(crate) fn detect_platform() -> anyhow::Result<Platform> {
         _ => anyhow::bail!("不支持的操作系统: {}", os),
     };
 
-    let et_arch = match arch {
-        "x86_64" => "x86_64",
-        "aarch64" => {
-            if os == "windows" {
-                "arm64"
-            } else {
-                "aarch64"
+    let et_arch = match (os, arch) {
+        ("windows", "x86") => "i686",
+        ("windows", "aarch64") => "arm64",
+        (_, "x86_64" | "aarch64") | ("linux", "riscv64" | "loongarch64") => arch,
+        ("linux", "arm") => {
+            // Rust reports both arm and armv7 targets as target_arch = "arm".
+            let is_armv7 = env!("INSTALLER_TARGET").starts_with("armv7-");
+            match (is_armv7, cfg!(target_abi = "eabihf")) {
+                (true, true) => "armv7hf",
+                (true, false) => "armv7",
+                (false, true) => "armhf",
+                (false, false) => "arm",
             }
         }
-        "arm" => "arm",
+        ("linux", "mips") if cfg!(target_endian = "little") => "mipsel",
+        ("linux", "mips") => "mips",
+        (_, "arm") => "arm",
         _ => anyhow::bail!("不支持的架构: {}", arch),
     };
 
