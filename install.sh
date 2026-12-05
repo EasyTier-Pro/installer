@@ -137,10 +137,25 @@ echo "正在下载 $ASSET ($LATEST)..."
 echo "  来源: $URL"
 
 TMP_DEST="$DEST.tmp.$$"
-if command -v curl >/dev/null 2>&1; then
-    curl -fSL --progress-bar "$URL" -o "$TMP_DEST"
-else
-    wget -q --show-progress "$URL" -O "$TMP_DEST"
+download_asset() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fSL --progress-bar "$1" -o "$TMP_DEST"
+    else
+        wget -q --show-progress "$1" -O "$TMP_DEST"
+    fi
+}
+
+if ! download_asset "$URL"; then
+    if [ "$REPO" = "$GITEE_REPO" ]; then
+        echo "gitee 下载失败，尝试 github..."
+        download_asset "https://github.com/$GITHUB_REPO/releases/download/$LATEST/$ASSET" || {
+            rm -f "$TMP_DEST"
+            exit 1
+        }
+    else
+        rm -f "$TMP_DEST"
+        exit 1
+    fi
 fi
 
 mv "$TMP_DEST" "$DEST"

@@ -119,13 +119,25 @@ Write-Host "目标路径: $Dest"
 Write-Host "正在下载 $Asset ($Version)..."
 Write-Host "  来源: $Url"
 
+$TempDest = "$Dest.tmp.$PID"
 try {
     $ProgressPreference = 'Continue'
-    Invoke-InstallerWebRequest -Uri $Url -OutFile $Dest
+    try {
+        Invoke-InstallerWebRequest -Uri $Url -OutFile $TempDest
+    } catch {
+        if ($Repo -ne $GiteeRepo) { throw }
+        Write-Host "gitee 下载失败，尝试 github..."
+        Invoke-InstallerWebRequest -Uri "https://github.com/$GithubRepo/releases/download/$Version/$Asset" -OutFile $TempDest
+    }
+    Move-Item -LiteralPath $TempDest -Destination $Dest -Force -ErrorAction Stop
 } catch {
     Write-Error "错误：下载失败: $_"
     $global:LASTEXITCODE = 1
     return
+} finally {
+    if (Test-Path -LiteralPath $TempDest) {
+        Remove-Item -LiteralPath $TempDest -Force
+    }
 }
 
 $Version | Out-File $VersionFile -Encoding utf8
